@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>JobSignal — RAG over job postings</title>
+<style>
+  :root{
+    --bg:#0B0F14; --surface:#121821; --surface-2:#0E141B;
+    --line:#233040; --text:#E6EDF3; --muted:#8B98A5;
+    --signal:#5EF2C9; --amber:#FFB454;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.55}
+  .wrap{max-width:1100px;margin:0 auto;padding:24px}
+  header{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);
+    padding-bottom:14px;margin-bottom:20px}
+  h1{font-size:22px;margin:0}
+  h1 .accent{color:var(--signal)}
+  #mode{font-family:var(--mono);font-size:11px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:380px 1fr;gap:20px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .panel{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:18px}
+  .panel h2{font-family:var(--mono);font-size:11px;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  input,textarea{width:100%;background:var(--surface-2);color:var(--text);
+    border:1px solid var(--line);border-radius:8px;padding:9px 11px;font:inherit;margin-bottom:9px}
+  textarea{min-height:130px;resize:vertical}
+  input:focus,textarea:focus{outline:2px solid var(--signal);outline-offset:1px}
+  button{background:var(--signal);color:#062019;border:none;border-radius:8px;
+    padding:9px 16px;font-weight:600;cursor:pointer;font:inherit}
+  button:disabled{opacity:.5;cursor:wait}
+  #postings{list-style:none;padding:0;margin:14px 0 0}
+  #postings li{display:flex;justify-content:space-between;gap:8px;font-size:13px;
+    padding:7px 0;border-top:1px solid var(--line)}
+  #postings .del{background:none;color:var(--muted);padding:0 4px;font-size:15px}
+  #chatlog{display:flex;flex-direction:column;gap:12px;min-height:280px;
+    max-height:55vh;overflow-y:auto;margin-bottom:14px}
+  .msg{border-radius:10px;padding:11px 14px;max-width:90%;white-space:pre-wrap;font-size:14px}
+  .user{align-self:flex-end;background:#16313f}
+  .bot{align-self:flex-start;background:var(--surface-2);border:1px solid var(--line)}
+  .sources{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:8px;
+    border-top:1px solid var(--line);padding-top:7px}
+  .sources b{color:var(--amber);font-weight:500}
+  .chatrow{display:flex;gap:8px}
+  .chatrow input{margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Job<span class="accent">Signal</span></h1>
+    <span id="mode">loading…</span>
+  </header>
+  <div class="grid">
+    <div class="panel">
+      <h2>Add a job posting</h2>
+      <input id="title" placeholder="Title (e.g. GenAI Engineer)" />
+      <input id="company" placeholder="Company (optional)" />
+      <textarea id="text" placeholder="Paste the full job description here…"></textarea>
+      <button id="add">Add posting</button>
+      <ul id="postings"></ul>
+    </div>
+    <div class="panel">
+      <h2>Chat over your postings</h2>
+      <div id="chatlog"></div>
+      <div class="chatrow">
+        <input id="question" placeholder="e.g. Which skills appear in every posting?" />
+        <button id="ask">Ask</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const api = (path, opts) => fetch(path, opts).then(r => {
+  if (!r.ok && r.status !== 204) throw new Error("HTTP " + r.status);
+  return r.status === 204 ? null : r.json();
+});
+
+async function refresh() {
+  const h = await api("/api/health");
+  $("mode").textContent = `${h.mode} mode · ${h.store} · ${h.postings} postings`;
+  const list = await api("/api/postings");
+  $("postings").innerHTML = list.map(p =>
+    `<li><span>${p.title}${p.company ? " — " + p.company : ""}</span>
+     <button class="del" data-id="${p.id}" title="delete">✕</button></li>`).join("");
+  document.querySelectorAll(".del").forEach(b => b.onclick = async () => {
+    await api("/api/postings/" + b.dataset.id, {method: "DELETE"});
+    refresh();
+  });
+}
+
+$("add").onclick = async () => {
+  const body = {title: $("title").value, company: $("company").value, text: $("text").value};
+  if (!body.title || body.text.length < 20) return alert("Need a title and a real description.");
+  $("add").disabled = true;
+  try {
+    await api("/api/postings", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    $("title").value = $("company").value = $("text").value = "";
+    refresh();
+  } finally { $("add").disabled = false; }
+};
+
+function bubble(cls, text, sources) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.textContent = text;
+  if (sources && sources.length) {
+    const s = document.createElement("div");
+    s.className = "sources";
+    s.innerHTML = "<b>sources:</b> " + sources.map(x =>
+      `${x.title}${x.company ? " ("+x.company+")" : ""} · ${x.score}`).join(" | ");
+    div.appendChild(s);
+  }
+  $("chatlog").appendChild(div);
+  $("chatlog").scrollTop = $("chatlog").scrollHeight;
+}
+
+$("ask").onclick = async () => {
+  const q = $("question").value.trim();
+  if (q.length < 3) return;
+  bubble("user", q);
+  $("question").value = "";
+  $("ask").disabled = true;
+  try {
+    const res = await api("/api/chat", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({question: q})});
+    bubble("bot", res.answer, res.sources);
+  } catch (e) {
+    bubble("bot", "Error: " + e.message);
+  } finally { $("ask").disabled = false; }
+};
+$("question").addEventListener("keydown", e => { if (e.key === "Enter") $("ask").click(); });
+
+refresh();
+</script>
+</body>
+</html>

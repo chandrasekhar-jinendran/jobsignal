@@ -1,0 +1,10 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+anthropic>=0.49
+google-genai>=1.0   # Gemini provider (free tier via Google AI Studio)
+# Vector store: optional. If chromadb is not installed (or JOBSIGNAL_STORE=simple),
+# JobSignal falls back to a built-in pure-Python hashing vector store.
+# chromadb>=0.5
+pytest>=8.0
+httpx>=0.27
